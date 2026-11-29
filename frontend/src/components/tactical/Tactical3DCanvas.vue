@@ -33,18 +33,18 @@ import {
   type TacticalBoardState,
 } from '@/tactical';
 import {
-  computeReplayLink,
   projectReplayPoint,
-  type ReplayLinkResult,
+  replayBoardLink,
 } from '@/tactical/replay-link';
 import type { LandmarkVisibility, RangeOverlayState } from '@/lib/board';
+import { loadNavMesh3D } from '@/tactical/scene3d/load-nav3d';
+import { activeHunterSkills, type ReplaySkillMarker } from '@/tactical/replay-skills';
 import { withBaseUrl } from '@/lib/assetUrl';
 import {
   ROAM_SPEED_PRESETS,
   RoamingController,
   SCENE_3D_LABELS_ZH,
   UNITS_PER_METER,
-  buildNavMeshFromGlbBinary,
   collectChairs3D,
   computeCarryField3D,
   computeHardestChairExtrema3D,
@@ -90,6 +90,8 @@ export interface Idv3DWindowState {
   floor: FloorId;
   navTriangles: number;
   playerCount: number;
+  skillCount: number;
+  measurementPointCount: number;
 }
 
 declare global {
@@ -116,6 +118,8 @@ const props = withDefaults(
     selectedUid?: string | number | null;
     followUid?: string | number | null;
     landmarks?: LandmarkVisibility | null;
+    measurementPath?: Vec3Point[];
+    measurementPoint?: Vec3Point;
   }>(),
   {
     payload: null,
@@ -205,20 +209,13 @@ async function fetchSceneBundle(sceneId: Scene3DId, maxEntries: number): Promise
   const inflight = pendingSceneLoads.get(sceneId);
   if (inflight) return inflight;
 
-  const { glbUrl, navGlbUrl } = scene3DAssetUrls(sceneId);
+  const { glbUrl } = scene3DAssetUrls(sceneId);
   const job = (async () => {
-    const [glbRes, navRes] = await Promise.all([fetch(glbUrl), fetch(navGlbUrl)]);
+    const [glbRes, navMesh] = await Promise.all([fetch(glbUrl), loadNavMesh3D(sceneId)]);
     if (!glbRes.ok) {
       throw new Error(`3D 地图资源加载失败 (${glbRes.status}: ${glbUrl})`);
     }
-    if (!navRes.ok) {
-      throw new Error(`3D 导航网格加载失败 (${navRes.status}: ${navGlbUrl})`);
-    }
-    const [glbBuffer, navBuffer] = await Promise.all([
-      glbRes.arrayBuffer(),
-      navRes.arrayBuffer(),
-    ]);
-    const navMesh = buildNavMeshFromGlbBinary(navBuffer);
+    const glbBuffer = await glbRes.arrayBuffer();
     const bundle: CachedSceneBundle = { glbBuffer, navMesh };
     while (sceneBundleCache.size >= SCENE_CACHE_MAX) {
       const oldestKey = sceneBundleCache.keys().next().value;
@@ -322,6 +319,8 @@ function publishWindowState(immediate = true): void {
     floor: ui.floor,
     navTriangles: ui.navTriangles,
     playerCount: ui.playerCount,
+    skillCount: replaySkillsGroup?.children.length ?? 0,
+    measurementPointCount: props.measurementPath?.length ?? 0,
   };
 }
 
@@ -364,6 +363,9 @@ let avatarTorsoMat: THREE.MeshStandardMaterial | null = null;
 let avatarRingMat: THREE.MeshBasicMaterial | null = null;
 
 let replayBeaconsGroup: THREE.Group | null = null;
+let replaySkillsGroup: THREE.Group | null = null;
+let replayMeasurementGroup: THREE.Group | null = null;
+let skillPayload: Replay2DPayload | null = null;
 let boardPinsGroup: THREE.Group | null = null;
 let ciphersGroup: THREE.Group | null = null;
 let tactical3dGroup: THREE.Group | null = null;
@@ -410,8 +412,6 @@ function markDirty(frames = 2): void {
 }
 
 // Cached replay link for exact sub-pixel 2D->3D alignment on 7-cipher matches
-let cachedReplayMatchId: string | null = null;
-let cachedReplayLink: ReplayLinkResult | null = null;
 
 // Multi-touch pointer tracker on .canvas-3d-surface (1-finger orbit, 2-finger pinch-zoom)
 const surfacePointers = new Map<number, { x: number; y: number }>();
@@ -464,7 +464,7 @@ function disposeObject3D(root: THREE.Object3D | null): void {
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.geometry && !disposedGeoms.has(mesh.geometry)) {
+    if (!(obj as THREE.Sprite).isSprite && mesh.geometry && !disposedGeoms.has(mesh.geometry)) {
       disposedGeoms.add(mesh.geometry);
       if (mesh.geometry.boundsTree) {
         mesh.geometry.disposeBoundsTree();
@@ -1084,21 +1084,16 @@ function mapReplayPointTo3D(
   ry: number,
   rz: number,
 ): { x: number; y: number; z: number } {
-  if (cachedReplayMatchId !== payload.match.match_id) {
-    cachedReplayMatchId = payload.match.match_id;
-    cachedReplayLink = computeReplayLink(payload);
-  }
+  const link = replayBoardLink(payload, props.mapId);
   const mapData = MAPS_DATA[props.mapId];
   let wx: number;
   let wz: number;
 
   if (
-    cachedReplayLink &&
-    cachedReplayLink.mapId === props.mapId &&
-    cachedReplayLink.confidence >= 0.7 &&
+    link &&
     mapData
   ) {
-    const [px, py] = projectReplayPoint([rx, rz], cachedReplayLink.transform);
+    const [px, py] = projectReplayPoint([rx, rz], link.transform);
     const u = px / mapData.mapSize[0];
     const v = py / mapData.mapSize[1];
     const w = normalizedToWorld3D(props.mapId, u, v);
@@ -1117,6 +1112,88 @@ function mapReplayPointTo3D(
     y: floorHit ? floorHit.y : baseRefY,
     z: wz,
   };
+}
+
+function makeSkillBeacon(mark: ReplaySkillMarker): THREE.Group {
+  const group = new THREE.Group();
+  group.name = String(mark.id);
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(6, 8, 20),
+    new THREE.MeshBasicMaterial({ color: mark.color, side: THREE.DoubleSide, transparent: true, depthWrite: false }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  group.add(ring);
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 50;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const label = `${mark.label} · ${mark.start.toFixed(1)}s`;
+    ctx.fillStyle = '#211929';
+    ctx.fillRect(0, 0, 320, 50);
+    ctx.font = 'bold 30px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = mark.color;
+    ctx.fillText(label, 160, 25, 310);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texture, transparent: true, sizeAttenuation: false, depthTest: false, depthWrite: false,
+    }));
+    sprite.position.y = 20;
+    sprite.scale.set(0.18, 0.028, 1);
+    group.add(sprite);
+  }
+  return group;
+}
+
+function syncReplaySkills(): void {
+  if (!replaySkillsGroup) return;
+  const payload = props.isStandalone ? null : props.payload ?? null;
+  if (skillPayload !== payload) {
+    clearGroupChildren(replaySkillsGroup);
+    skillPayload = payload;
+  }
+  if (!payload) return;
+  const time = props.t ?? 0;
+  const active = activeHunterSkills(payload, time).filter(m => props.floor === 'ALL' || m.floor === props.floor);
+  const ids = new Set(active.map(m => String(m.id)));
+  for (const item of [...replaySkillsGroup.children]) {
+    if (ids.has(item.name)) continue;
+    replaySkillsGroup.remove(item);
+    disposeObject3D(item);
+  }
+  for (const mark of active) {
+    let group = replaySkillsGroup.getObjectByName(String(mark.id));
+    if (!group) {
+      group = makeSkillBeacon(mark);
+      replaySkillsGroup.add(group);
+    }
+    const pos = mapReplayPointTo3D(payload, ...mark.pos);
+    group.position.set(pos.x, pos.y + 2, pos.z);
+    const phase = mark.persistent ? (time - mark.start) % 1 : (time - mark.start) / (mark.end - mark.start);
+    const ring = group.children[0] as THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+    ring.scale.setScalar(1 + phase * 1.8);
+    ring.material.opacity = 1 - phase * 0.75;
+  }
+}
+
+function syncReplayMeasurement(): void {
+  if (!replayMeasurementGroup) return;
+  clearGroupChildren(replayMeasurementGroup);
+  const path = props.measurementPath;
+  const point = props.measurementPoint;
+  if (path && path.length > 1) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p.x, p.y + 2, p.z)));
+    replayMeasurementGroup.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x77edff })));
+  }
+  if (point) {
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 8), new THREE.MeshBasicMaterial({ color: 0x77edff }));
+    marker.position.set(point.x, point.y + 6, point.z);
+    replayMeasurementGroup.add(marker);
+  }
+  markDirty();
 }
 
 function rebuildCiphers3D(): void {
@@ -1203,6 +1280,7 @@ function buildStandaloneTokensSig(): string {
 }
 
 function syncReplayAndBoardEntities(immediatePublish = false): void {
+  syncReplaySkills();
   // Hide pooled replay beacons initially; active players re-enable them in-place without GC
   for (const entry of playerBeaconPool.values()) {
     entry.beaconGroup.visible = false;
@@ -1998,6 +2076,7 @@ async function loadActiveScene(): Promise<void> {
     lastSyncedStandaloneSig = '';
     rebuildCiphers3D();
     syncReplayAndBoardEntities(true);
+    syncReplayMeasurement();
     clearTac3DOverlays();
     syncFrom2DInputs();
 
@@ -2608,12 +2687,15 @@ onMounted(() => {
       controls.addEventListener('change', () => markDirty(18));
 
       replayBeaconsGroup = new THREE.Group();
+      replaySkillsGroup = new THREE.Group();
+      replayMeasurementGroup = new THREE.Group();
       boardPinsGroup = new THREE.Group();
       ciphersGroup = new THREE.Group();
       tactical3dGroup = new THREE.Group();
       avatarGroup = buildAvatarGroup();
       scene.add(ciphersGroup);
       scene.add(replayBeaconsGroup);
+      scene.add(replaySkillsGroup, replayMeasurementGroup);
       scene.add(boardPinsGroup);
       scene.add(tactical3dGroup);
       scene.add(avatarGroup);
@@ -2669,6 +2751,9 @@ onBeforeUnmount(() => {
   collisionAvatarMesh = null;
   avatarGroup = null;
   replayBeaconsGroup = null;
+  replaySkillsGroup = null;
+  replayMeasurementGroup = null;
+  skillPayload = null;
   boardPinsGroup = null;
   ciphersGroup = null;
   tactical3dGroup = null;
@@ -2703,8 +2788,10 @@ watch(
   () => props.floor,
   () => {
     applyFloorClipping();
+    syncReplaySkills();
   },
 );
+watch([() => props.measurementPath, () => props.measurementPoint], syncReplayMeasurement);
 
 // Shallow watcher + 10Hz (0.08s) time quantization — zero deep traversal of Replay2DPayload!
 let lastSyncNonTimeKey = '';

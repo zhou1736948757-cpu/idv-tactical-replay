@@ -40,6 +40,24 @@ def _floor(y):
     return "B1" if y < -20 else ("2F" if y >= 25 else "1F")
 
 
+@requires_source
+def test_native_hunter_skill_positions_and_entity_lifetime_match_preset(cached):
+    from app.extractor import build_replay
+
+    match = "6b043c0584b889718112042a"
+    _, replay = build_replay(SOURCE_DIR / match, source="uploaded")
+    hunter = replay["match"]["hunter"]["uid"]
+    skills = [e for e in replay["events"] if e["type"] == "skill_cast" and e["actor_uid"] == hunter]
+    assert any(e["meta"].get("position_source") == "suspect_client_pos" and e["pos"] for e in skills)
+    entities = [e for e in skills if "entity_type" in e["meta"]]
+    assert len(entities) == 36
+    assert all(e["pos"] and e["floor"] == _floor(e["pos"][1]) for e in entities)
+    cue_ball = next(e for e in entities if e["meta"]["entity_type"] == 1130)
+    assert cue_ball["meta"]["model_path"].endswith("/billy_red.gim")
+    assert cue_ball["t"] < cue_ball["meta"]["end_t"] <= cue_ball["t"] + 16.001
+    assert replay["events"] == cached[match]["replay"]["events"]
+
+
 def test_all_seven_matches_cached_with_35_players(cached):
     total_players = 0
     for mid in VERIFIED_MATCH_IDS:

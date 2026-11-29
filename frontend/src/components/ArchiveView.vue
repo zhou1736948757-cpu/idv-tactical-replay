@@ -213,7 +213,7 @@ function onCardKeydown(e: KeyboardEvent, m: MatchSummary): void {
               <span class="meta-k">
                 <svg class="meta-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 7.5a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM3.4 13.6c.6-2.5 2.4-3.8 4.6-3.8s4 1.3 4.6 3.8Z" /></svg>监管
               </span>
-              <span class="meta-v">{{ pidLabel(m.hunter.pid) }} · {{ m.hunter.player_name }}</span>
+              <span class="meta-v">{{ pidLabel(m.hunter.pid, 1) }} · {{ m.hunter.player_name }}</span>
             </p>
             <p class="meta-row">
               <span class="meta-k">

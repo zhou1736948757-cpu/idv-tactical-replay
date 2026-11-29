@@ -12,6 +12,7 @@ COPY frontend/package*.json ./frontend/
 RUN npm --prefix frontend ci
 
 COPY frontend ./frontend
+COPY shared/game-data ./shared/game-data
 ARG VITE_API_BASE=/api
 ENV VITE_API_BASE=${VITE_API_BASE}
 RUN npm --prefix frontend run build

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { autoEnabled, flow, practicing, rememberManual, sharedCipherGroup, suspendDirector } from '@/store/flow';
 import { unprojectReplayPoint } from '@/tactical/replay-link';
+import { registerReplayBoard } from '@/tactical/replay-board';
+import { replayCharacter } from '@/tactical/replay-characters';
+import { world3DToNormalized } from '@/tactical/scene3d/calibration3d';
+import type { Vec3Point } from '@/tactical/scene3d/nav3d';
 import DirectorBar from './flow/DirectorBar.vue';
 import NextStepCta from './flow/NextStepCta.vue';
 import SummaryBanner from './flow/SummaryBanner.vue';
@@ -172,6 +176,7 @@ import ViewSettingsPopover from './tactical/ViewSettingsPopover.vue';
 import TacticalToolsPanel from './tactical/TacticalToolsPanel.vue';
 import TacticalEventFeed from './tactical/TacticalEventFeed.vue';
 import TacticalAnimBar from './tactical/TacticalAnimBar.vue';
+import ReplayMeasurements from './tactical/ReplayMeasurements.vue';
 
 const Tactical3DCanvas = defineAsyncComponent(() => import('./tactical/Tactical3DCanvas.vue'));
 type Tactical3DCanvasHandle = {
@@ -279,9 +284,7 @@ const showGhost = ref(true);
 const underlay = reactive<UnderlayUiState>({
   enabled: true,
   opacity: VISUAL_PRESETS[visualPreset.value].underlay.opacity,
-  rotationQuadrants: isStandalone.value
-    ? (MAPS_DATA[activeMapId.value]?.gridPlacement.rotationQuadrants ?? 0)
-    : 0,
+  rotationQuadrants: 0,
   flipX: false,
   flipZ: false,
 });
@@ -320,6 +323,7 @@ const displayBoard = computed(() => {
   if (flow.mode !== 'pro-opening' || !showGhost.value || !draftShapes?.length || !truth) return boardState.value;
   const [width, height] = MAPS_DATA[truth.mapId]!.mapSize;
   const convert = (x: number, y: number) => {
+    if (registeredReplay.value?.payload.match.match_id === truth.matchId) return { x, y };
     const [worldX, worldZ] = unprojectReplayPoint([x * width, y * height], truth.transform);
     return geo.value.worldToRel(worldX, worldZ);
   };
@@ -338,6 +342,20 @@ watch(() => flow.linkRevision, () => {
 });
 const undoStack = ref<TacticalBoardState[]>([]);
 const selection = ref<BoardSelection>(null);
+const selectedReplayChair = ref<number | null>(null);
+const measurementPath = shallowRef<Vec3Point[]>([]);
+const measurementPoint = shallowRef<Vec3Point>();
+function showMeasurement(path: Vec3Point[], point: Vec3Point | undefined) {
+  measurementPath.value = path;
+  measurementPoint.value = point;
+}
+function measurementRel(point: Vec3Point): Point2D {
+  const { u, v } = world3DToNormalized(activeMapId.value, point.x, point.z);
+  return { x: u, y: v };
+}
+const measurementPath2D = computed(() => measurementPath.value.map(measurementRel));
+const measurementPoint2D = computed(() => measurementPoint.value && measurementRel(measurementPoint.value));
+watch(() => store.replay, () => { selectedReplayChair.value = null; });
 const placePending = ref<PlacePending>(null);
 const drawShape = ref<DrawShapeKind>('arrow');
 const drawColor = ref('#c9a25f');
@@ -411,15 +429,30 @@ const standalonePayload = computed(() =>
   }),
 );
 
-const effectivePayload = computed(() =>
-  isStandalone.value ? standalonePayload.value : store.replay,
-);
+const registeredReplay = computed(() => !isStandalone.value && store.replay
+  ? registerReplayBoard(store.replay, activeMapId.value) : null);
+const effectivePayload = computed(() => isStandalone.value
+  ? standalonePayload.value : registeredReplay.value?.payload ?? store.replay);
+const boardFocus = computed(() => {
+  const focus = store.focus;
+  if (isStandalone.value) return null;
+  return focus?.pos && registeredReplay.value
+    ? { ...focus, pos: registeredReplay.value.position(focus.pos) }
+    : focus;
+});
+
+watch([activeMapId, isStandalone, registeredReplay], ([id, standalone, registration]) => {
+  underlay.rotationQuadrants = standalone || registration ? MAPS_DATA[id]!.gridPlacement.rotationQuadrants : 0;
+  underlay.flipX = false;
+  underlay.flipZ = false;
+}, { immediate: true });
 
 const geo = computed(() =>
   buildBoardGeoContext(
     effectivePayload.value,
     activeMapId.value,
     floor.value === 'B1' ? -85 : floor.value === '2F' ? 60 : 0,
+    registeredReplay.value !== null,
   ),
 );
 
@@ -817,12 +850,7 @@ function toggleWhiteboardOverride(on: boolean): void {
   whiteboardOverride.value = on;
   ruler.value = null;
   followUid.value = null;
-  if (on) {
-    underlay.rotationQuadrants = MAPS_DATA[activeMapId.value]?.gridPlacement.rotationQuadrants ?? 0;
-  } else {
-    underlay.rotationQuadrants = 0;
-    if (store.replay) syncActiveMapByName(store.replay.match.map_name);
-  }
+  if (!on && store.replay) syncActiveMapByName(store.replay.match.map_name);
 }
 
 // ------------------------------------------------------------------ camera helpers
@@ -1000,6 +1028,7 @@ function onTacSelect(sel: BoardSelection): void {
 function onReplayPick(hit: PickResult | null): void {
   if (hit) {
     selection.value = null;
+    if (hit.kind === 'chair' && !isStandalone.value) selectedReplayChair.value = hit.uid;
   }
 }
 
@@ -2090,7 +2119,7 @@ function onPortraitSelect(name: string | null): void {
     /* storage unavailable */
   }
 }
-const portraitSrc = computed(() => (portrait.value ? hunterPortraitUrl(portrait.value) : SEAL_URL));
+const portraitSrc = computed(() => hunterPortraitUrl(portrait.value ?? replayCharacter(hunter.value?.pid, 1)?.portrait));
 function onPortraitError(e: Event): void {
   const img = e.target as HTMLImageElement;
   if (!img.src.endsWith(SEAL_URL)) img.src = SEAL_URL;
@@ -2379,7 +2408,6 @@ watch(
     followUid.value = null;
     whiteboardOverride.value = false;
     if (store.replay) {
-      underlay.rotationQuadrants = isDraft.value ? MAPS_DATA[activeMapId.value]!.gridPlacement.rotationQuadrants : 0;
       const synced = syncActiveMapByName(store.replay.match.map_name);
       if (synced !== null && synced !== activeMapId.value) {
         applyMapState(synced, true);
@@ -2393,13 +2421,10 @@ watch(
   (rep) => {
     if (rep) {
       whiteboardOverride.value = false;
-      underlay.rotationQuadrants = isDraft.value ? MAPS_DATA[activeMapId.value]!.gridPlacement.rotationQuadrants : 0;
       const synced = syncActiveMapByName(rep.match.map_name);
       if (synced !== null && synced !== activeMapId.value) {
         applyMapState(synced, true);
       }
-    } else {
-      underlay.rotationQuadrants = MAPS_DATA[activeMapId.value]?.gridPlacement.rotationQuadrants ?? 0;
     }
   },
 );
@@ -2510,7 +2535,7 @@ defineExpose({
               <span class="hm" :class="{ seal: !portrait }"><img :src="portraitSrc" alt="监管者" @error="onPortraitError" /></span>
               <span class="hunter-hud-label">
                 <b>{{ hunter?.player_name ?? '监管者' }}</b>
-                <small>{{ pidLabel(hunter?.pid) }}{{ followUid !== null && followUid === hunter?.uid ? ' · 跟随中' : '' }}</small>
+                <small>{{ pidLabel(hunter?.pid, 1) }}{{ followUid !== null && followUid === hunter?.uid ? ' · 跟随中' : '' }}</small>
               </span>
             </button>
             <button class="hpick" data-test="hunter-pick" title="选择展示用监管者肖像" @click="hunterPopOpen = true">肖像 ▾</button>
@@ -2523,7 +2548,7 @@ defineExpose({
                 :data-uid="s.p.uid"
                 :aria-label="s.p.player_name"
                 :aria-pressed="followUid === s.p.uid"
-                :title="`${s.p.player_name} · ${pidLabel(s.p.pid)} · 点击锁定跟随`"
+                :title="`${s.p.player_name} · ${pidLabel(s.p.pid, 2)} · 点击锁定跟随`"
                 @click="toggleFollow(s.p.uid)"
               >
                 <span class="sv">{{ i + 1 }}</span>
@@ -2788,7 +2813,7 @@ defineExpose({
           :layers="layers"
           :underlay="underlay"
           :ruler-mode="rulerMode"
-          :focus="store.focus"
+          :focus="boardFocus"
           :chase-segments="chaseSegments"
           :board="displayBoard"
           :geo="geo"
@@ -2812,6 +2837,8 @@ defineExpose({
           :route-point-a="routePointA"
           :route-point-b="routePointB"
           :highlighted-cipher-id="highlightedCipherId"
+          :measurement-path="measurementPath2D"
+          :measurement-point="measurementPoint2D"
           :export-crop="exportCrop"
           :export-rot="exportRot"
           @underlay-status="underlayStatus = $event"
@@ -2881,7 +2908,7 @@ defineExpose({
           ref="board3d"
           class="board-3d-layer"
           :map-id="activeMapId"
-          :payload="effectivePayload"
+          :payload="isStandalone ? standalonePayload : store.replay"
           :t="store.t"
           :is-standalone="isStandalone"
           :hud-expanded="hudExpanded"
@@ -2896,6 +2923,8 @@ defineExpose({
           :selected-uid="store.selectedUid != null ? String(store.selectedUid) : null"
           :follow-uid="followUid != null ? String(followUid) : null"
           :landmarks="landmarks"
+          :measurement-path="measurementPath"
+          :measurement-point="measurementPoint"
           @handoff-to-2d="onHandoffFrom3D"
         />
       </div>
@@ -3036,6 +3065,11 @@ defineExpose({
           @quick-opening="applyOpeningScenario()"
           @quick-endgame="applyEndgameScenario($event)"
         />
+
+        <ReplayMeasurements v-if="!isStandalone && store.replay" v-show="rightTab === 'status'"
+          :replay="store.replay" :link="registeredReplay?.link ?? null" :t="store.t"
+          :selected-uid="store.selectedUid" :selected-chair-uid="selectedReplayChair"
+          @display="showMeasurement" />
 
         <section v-if="rightTab === 'status' && !isStandalone && store.replay" class="recent-events">
           <div class="ribbon-track">

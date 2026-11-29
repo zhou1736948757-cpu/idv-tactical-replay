@@ -364,6 +364,7 @@ export class NavMesh3D {
     refY?: number,
     maxStepUp = 26,
     maxStepDown = 70,
+    floor?: FloorId,
   ): NavFloorSample | null {
     if (this.triangleCount === 0) return null;
     if (
@@ -420,6 +421,7 @@ export class NavMesh3D {
       const cw = w < 0 ? 0 : w > 1 ? 1 : w;
       const sum = cu + cv + cw || 1;
       const y = (cu * this.ay[k] + cv * this.by[k] + cw * this.cy[k]) / sum;
+      if (floor && classifyFloorBand(y, this.medianFloorY) !== floor) continue;
 
       if (hasRef) {
         const dy = y - targetY;
@@ -452,13 +454,14 @@ export class NavMesh3D {
     z: number,
     refY?: number,
     maxRadius = 280,
+    floor?: FloorId,
   ): NavNearestWalkable | null {
     if (this.triangleCount === 0) return null;
 
     const direct =
       refY !== undefined
-        ? this.sampleFloor(x, z, refY, 80, 120) ?? this.sampleFloor(x, z)
-        : this.sampleFloor(x, z);
+        ? this.sampleFloor(x, z, refY, 80, 120, floor) ?? this.sampleFloor(x, z, undefined, 26, 70, floor)
+        : this.sampleFloor(x, z, undefined, 26, 70, floor);
     if (direct) {
       return {
         x,
@@ -561,6 +564,7 @@ export class NavMesh3D {
             const nxPos = px + (centX - px) * 0.04;
             const nyPos = py + (centY - py) * 0.04;
             const nzPos = pz + (centZ - pz) * 0.04;
+            if (floor && classifyFloorBand(nyPos, this.medianFloorY) !== floor) continue;
 
             const score = dMin + Math.abs(nyPos - targetY) * yWeight;
             if (score < bestScore) {
@@ -577,7 +581,7 @@ export class NavMesh3D {
     }
 
     if (bestTri === -1) return null;
-    const exact = this.sampleFloor(bestX, bestZ, bestY, 40, 40);
+    const exact = this.sampleFloor(bestX, bestZ, bestY, 40, 40, floor);
     const finalY = exact ? exact.y : bestY;
     return {
       x: bestX,

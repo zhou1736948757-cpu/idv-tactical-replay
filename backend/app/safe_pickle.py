@@ -144,7 +144,8 @@ def audit_pickle_bytes(data: bytes) -> Dict[str, Any]:
     op_counts: collections.Counter[str] = collections.Counter()
     globals_found: List[Dict[str, Any]] = []
     disallowed_items: List[Dict[str, Any]] = []
-    stack_producers: List[Tuple[str, Any, int]] = []
+    # STACK_GLOBAL only inspects the two most recent producer opcodes.
+    stack_producers = collections.deque(maxlen=2)
 
     try:
         for op, arg, pos in pickletools.genops(data):

@@ -30,7 +30,7 @@ export interface ReplayLinkResult {
 
 export const LINK_CONFIDENCE = 0.8;
 
-function orient([x, y]: Point, d: number): Point {
+export function orientReplayVector([x, y]: Point, d: number): Point {
   if (d >= 4) x = -x;
   switch (d % 4) {
     case 1: return [-y, x];
@@ -41,14 +41,14 @@ function orient([x, y]: Point, d: number): Point {
 }
 
 export function projectReplayPoint(point: Point, transform: LinkTransform): Point {
-  const [x, y] = orient(point, transform.dihedral);
+  const [x, y] = orientReplayVector(point, transform.dihedral);
   return [x * transform.s + transform.tx, y * transform.s + transform.ty];
 }
 
 export function unprojectReplayPoint([x, y]: Point, transform: LinkTransform): Point {
   const { s, dihedral, tx, ty } = transform;
   const inverse = dihedral < 4 ? (4 - dihedral) % 4 : dihedral;
-  return orient([(x - tx) / s, (y - ty) / s], inverse);
+  return orientReplayVector([(x - tx) / s, (y - ty) / s], inverse);
 }
 
 interface Correspondence { p: Point; q: Point; index: number; distance: number }
@@ -95,7 +95,7 @@ function correspond(points: Point[], targets: Point[], t: LinkTransform, toleran
 
 function refine(rows: Correspondence[], prior: number, transform: LinkTransform): LinkTransform {
   if (rows.length < 2) return transform;
-  const p = rows.map((row) => orient(row.p, transform.dihedral));
+  const p = rows.map((row) => orientReplayVector(row.p, transform.dihedral));
   const q = rows.map((row) => row.q);
   const mean = (points: Point[], axis: 0 | 1) =>
     points.reduce((sum, point) => sum + point[axis], 0) / points.length;
@@ -113,10 +113,20 @@ function refine(rows: Correspondence[], prior: number, transform: LinkTransform)
 
 type LinkReplay = Pick<Replay2DPayload, 'match' | 'entities' | 'players' | 'trajectories'>;
 
+const replayLinks = new WeakMap<LinkReplay, ReplayLinkResult | null>();
+
 export function computeReplayLink(replay: LinkReplay): ReplayLinkResult | null {
+  if (replayLinks.has(replay)) return replayLinks.get(replay) ?? null;
+  const result = fitReplayLink(replay);
+  replayLinks.set(replay, result);
+  return result;
+}
+
+function fitReplayLink(replay: LinkReplay): ReplayLinkResult | null {
   const map = findPilMapByName(replay.match.map_name);
   const points: Point[] = replay.entities.ciphers.map(({ pos }) => [pos[0], pos[2]]);
-  if (!map || points.length !== 7 || points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return null;
+  if (!map || points.length < 3 || points.length > map.ciphers.length ||
+      points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return null;
   const [width, height] = map.mapSize;
   const prior = width / (map.widthM * WORLD_UNITS_PER_METER);
   const tolerance = width * 0.03;
@@ -127,7 +137,7 @@ export function computeReplayLink(replay: LinkReplay): ReplayLinkResult | null {
   let confidence = 0;
   for (let dihedral = 0; dihedral < 8; dihedral++) {
     for (const p of points) {
-      const [x, y] = orient(p, dihedral);
+      const [x, y] = orientReplayVector(p, dihedral);
       for (const [qx, qy] of targets) {
         const seed = { s: prior, dihedral, tx: qx - x * prior, ty: qy - y * prior };
         const initial = correspond(points, targets, seed, tolerance);
@@ -135,7 +145,7 @@ export function computeReplayLink(replay: LinkReplay): ReplayLinkResult | null {
         const fit = refine(initial, prior, seed);
         const rows = correspond(points, targets, fit, tolerance);
         const error = rows.reduce((sum, row) => sum + row.distance, 0);
-        const score = rows.length ? rows.length / 7 * Math.exp(-error / (rows.length * tolerance)) : 0;
+        const score = rows.length ? rows.length / Math.max(7, points.length) * Math.exp(-error / (rows.length * tolerance)) : 0;
         if (score <= confidence) continue;
         confidence = score;
         transform = fit;
@@ -189,4 +199,10 @@ export function computeReplayLink(replay: LinkReplay): ReplayLinkResult | null {
       hunterZone: hunter?.zone ?? null, perPlayer },
     lockCipherId, truthMarks,
   };
+}
+
+/** Alignment shared by the replay canvases. Practice truth retains its stricter gate. */
+export function replayBoardLink(replay: LinkReplay, mapId: PilMapId): ReplayLinkResult | null {
+  const link = computeReplayLink(replay);
+  return link?.mapId === mapId && link.confidence >= 0.7 ? link : null;
 }

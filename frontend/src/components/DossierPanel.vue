@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ManorOrnaments from './tactical/ManorOrnaments.vue';
+import { replayCharacter } from '@/tactical/replay-characters';
 import { computed, nextTick, ref } from 'vue';
 import {
   classifyFloor,
@@ -17,6 +18,7 @@ import {
 } from '@idv/replay-renderer';
 import {
   TAC_ITEM_TYPES,
+  TAC_MOVEMENT_SURVIVOR,
   TAC_ROLES,
   cipherOf,
   type CipherPoint,
@@ -294,14 +296,21 @@ const inspected = computed<Inspected>(() => {
   const pl = props.payload.players.find((p) => p.uid === uid);
   if (pl) {
     const s = samplePlayerAtTime(props.payload.trajectories?.[String(uid)], props.t);
+    const character = replayCharacter(pl.pid, pl.camp);
     const rows: Array<[string, string]> = [
       ['阵营', campLabel(pl.camp)],
-      ['角色', pidLabel(pl.pid)],
+      ['角色', pidLabel(pl.pid, pl.camp)],
       ['坐标', s ? vec(s.pos) : '—'],
       ['楼层', s ? classifyFloor(s.pos[1]) : '—'],
       ['速度', s ? `${fmtNum(s.speed, 1)} u/s` : '—'],
       ['视角 cam_yaw', s && s.camYawDeg !== null ? `${fmtNum(s.camYawDeg, 0)}°` : '—'],
     ];
+    if (character) {
+      rows.push(['原生角色编号', `PID #${pl.pid}`]);
+      if (typeof character.role.speed === 'number') rows.push(['基础移速', `${character.role.speed} m/s`]);
+      else if (pl.camp === 2) rows.push(['阵营默认跑速', `${TAC_MOVEMENT_SURVIVOR.states.run.speed} m/s`]);
+      if (character.mobilitySkill) rows.push(['可测算位移', character.mobilitySkill]);
+    }
     if (pl.camp === 2) rows.push(['状态', s ? fearStateLabel(s.fearState) : '—'], ['结局', pl.res_label || '—']);
     else rows.push(['辅助技能', pl.support_skill_ids.length ? pl.support_skill_ids.map((id) => `#${id}`).join(' ') : '—']);
     if (pl.is_bot) rows.push(['类型', '人机']);
@@ -393,7 +402,7 @@ const rulerReadout = computed(() => {
           <span class="hunter-meta">
             <small>监管者 · Hunter</small>
             <strong>{{ hunter.player_name || '未知监管者' }}</strong>
-            <span class="pid-tag num">{{ pidLabel(hunter.pid) }}</span>
+            <span class="pid-tag num">{{ pidLabel(hunter.pid, 1) }}</span>
           </span>
           <ManorOrnaments :kind="outcome.kind" :label-pair="outcome" />
         </button>
@@ -415,7 +424,7 @@ const rulerReadout = computed(() => {
             type="button"
             class="cameo-card"
             :class="{ active: selectedUid === player.uid }"
-            :title="`${player.player_name} · ${pidLabel(player.pid)}`"
+            :title="`${player.player_name} · ${pidLabel(player.pid, player.camp)}`"
             @click="inspectPlayer(player.uid)"
           >
             <span class="cameo-wrap">
@@ -427,7 +436,9 @@ const rulerReadout = computed(() => {
               <em class="cameo-idx num">{{ index + 1 }}</em>
             </span>
             <strong>{{ player.player_name || `求生者 ${index + 1}` }}</strong>
-            <span class="pid-tag num">{{ pidLabel(player.pid) }}</span>
+            <span class="pid-tag num">
+              {{ replayCharacter(player.pid, player.camp)?.role.glyph ? '◆ ' : '' }}{{ pidLabel(player.pid, player.camp) }}
+            </span>
           </button>
         </div>
         <div v-else class="empty-roster">
@@ -457,7 +468,7 @@ const rulerReadout = computed(() => {
           <span id="vPct" class="num">{{ ciphersDone }}/{{ ciphers.length }} 密码机</span>
         </div>
         <div id="vBasis">
-          监管者 {{ hunter?.player_name ?? '—' }} · {{ pidLabel(hunter?.pid) }}
+          监管者 {{ hunter?.player_name ?? '—' }} · {{ pidLabel(hunter?.pid, 1) }}
           <em v-if="chairsNow.length">{{ chairsNow.length }} 人在椅</em>
           <span v-if="matchSerialFull" class="match-id-ref num" :title="`完整对局标识：${matchSerialFull}`">档案 ID {{ matchSerialFull }}</span>
         </div>

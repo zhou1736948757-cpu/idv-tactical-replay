@@ -1899,6 +1899,34 @@ class TestBrowserUi:
         assert count == 11
         page.wait_for_load_state("networkidle")
 
+    def test_replay_measurements_and_native_skill_overlay(self, browser_session, cached_payloads):
+        page = browser_session["page"]
+        base = browser_session["base"]
+        factory = "6b04349384b8897181051f2a"
+        page.goto(f"{base}/?case=replay-measure#m={factory}&s=2&t=0&auto=0", wait_until="networkidle")
+        page.locator("[data-test=board-canvas]").wait_for()
+        folio = page.locator("[data-test=folio-toggle]")
+        if folio.get_attribute("aria-expanded") == "false":
+            folio.click()
+        panel = page.locator("[data-test=replay-measurements]")
+        panel.wait_for()
+        panel.get_by_label("救援目标").select_option(index=1)
+        for kind in ("chair", "rescue", "cipher", "tide"):
+            panel.locator(f"[data-measure={kind}]").click()
+            panel.locator("[data-test=replay-measurement-result] li button").first.wait_for()
+        page.screenshot(path=str(browser_session["shots"] / "02_replay_measurement.png"))
+        page.locator("[data-test=btn-3d]").click()
+        page.wait_for_function("window.__idv3dState?.ready && window.__idv3dState.measurementPointCount > 1", timeout=30000)
+
+        hospital = "6b043c0584b889718112042a"
+        ball = next(e for e in cached_payloads[hospital]["replay"]["events"] if e["meta"].get("entity_type") == 1130)
+        page.goto(f"{base}/?case=skill#m={hospital}&s=2&t={ball['t'] + 0.2}&auto=0", wait_until="networkidle")
+        page.wait_for_function("""() => [...(idvCanvasText.get(document.querySelector(
+            '[data-test=tactical-overlay-canvas]')) || [])].some(label => label.includes('主球'))""")
+        page.locator("[data-test=btn-3d]").click()
+        page.wait_for_function("window.__idv3dState?.ready && window.__idv3dState.skillCount > 0", timeout=30000)
+        page.screenshot(path=str(browser_session["shots"] / "02_replay_skill_3d.png"))
+
     def test_12_zero_console_page_http_and_external_requests(self, browser_session):
         errs = browser_session["errors"]
         assert errs["console"] == [], errs["console"]

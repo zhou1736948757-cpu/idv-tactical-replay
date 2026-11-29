@@ -47,6 +47,7 @@ import {
   type UnderlayUiState,
 } from '@/lib/board';
 import { renderTacticalOverlay } from '@/components/tactical/overlayRenderer';
+import { activeHunterSkills } from '@/tactical/replay-skills';
 
 const props = withDefaults(
   defineProps<{
@@ -89,6 +90,8 @@ const props = withDefaults(
     routePointA?: Point2D | null;
     routePointB?: Point2D | null;
     highlightedCipherId?: string | null;
+    measurementPath?: Point2D[];
+    measurementPoint?: Point2D;
     exportCrop?: boolean;
     exportRot?: boolean;
   }>(),
@@ -128,6 +131,7 @@ const props = withDefaults(
     routePointA: null,
     routePointB: null,
     highlightedCipherId: null,
+    measurementPath: () => [],
     exportCrop: false,
     exportRot: true,
   },
@@ -318,6 +322,51 @@ function renderOverlay(): void {
     routePointB: props.routePointB,
     highlightedCipherId: props.highlightedCipherId,
   });
+  const { dpr } = viewportSize();
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (props.payload) {
+    for (const mark of activeHunterSkills(props.payload, props.t)) {
+      if (props.layers.visibleFloors?.[mark.floor] === false) continue;
+      const { x, y } = r.project(mark.pos);
+      const phase = mark.persistent ? (props.t - mark.start) % 1 : (props.t - mark.start) / (mark.end - mark.start);
+      ctx.strokeStyle = mark.color;
+      ctx.fillStyle = mark.color;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = mark.persistent ? 0.85 : 1 - phase * 0.8;
+      ctx.beginPath();
+      ctx.arc(x, y, 7 + 12 * phase, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = `bold 12px ${CANVAS_FONT_CJK}`;
+      ctx.textAlign = 'center';
+      const label = `${mark.label} · ${(mark.persistent ? mark.end - props.t : mark.start).toFixed(1)}s`;
+      const width = ctx.measureText?.(label).width ?? label.length * 10;
+      ctx.fillStyle = '#211929';
+      ctx.fillRect(x - width / 2 - 4, y - 32, width + 8, 16);
+      ctx.fillStyle = mark.color;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y - 24);
+    }
+  }
+  ctx.globalAlpha = 1;
+  const projectRel = (p: Point2D) => r.project(props.geo!.relToWorld(p.x, p.y, 0));
+  ctx.strokeStyle = '#77edff';
+  ctx.lineWidth = 3;
+  if (props.measurementPath.length > 1) {
+    ctx.beginPath();
+    props.measurementPath.map(projectRel).forEach(({ x, y }, i) => {
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  if (props.measurementPoint) {
+    const { x, y } = projectRel(props.measurementPoint);
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 const canObserveFrame = typeof ResizeObserver !== 'undefined';
@@ -1706,6 +1755,7 @@ watch(() => props.landmarks?.showCoords, (on) => {
   if (!on) cursorCoords.value = null;
 });
 watch(() => props.t, () => requestRender());
+watch([() => props.measurementPath, () => props.measurementPoint], requestRender);
 watch(() => props.rangeEval, () => requestRender());
 watch(
   () => [

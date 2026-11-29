@@ -1,0 +1,20 @@
+{
+  "tideSeconds": 20,
+  "survivorSpeedMps": 3.8,
+  "hunterSpeedMps": 4.64,
+  "chairFullSeconds": 60,
+  "rescueInteractionSeconds": 1,
+  "decodePctPerSecond": 1.23,
+  "additionalDecoderMultiplier": 0.7,
+  "vaultPenaltySeconds": 1,
+  "controlRadiusM": 35,
+  "rescueInterceptRadiusM": 45,
+  "gateDistanceScaleM": 85,
+  "chairWeights": {
+    "cipher": 30,
+    "coverage": 25,
+    "basement": 15,
+    "intercept": 15,
+    "gate": 15
+  }
+}

@@ -82,7 +82,9 @@ def build_analytics(ctx: MatchContext) -> Dict[str, Any]:
                 "hits_in_phase": sum(1 for x in pe if x["type"] == "hit_attack"),
                 "chairs_in_phase": sum(1 for x in pe if x["type"] == "chair_hang"),
                 "rescues_in_phase": sum(1 for x in pe if x["type"] == "rescue_complete"),
-                "key_events_count": sum(1 for x in pe if x["type"] not in KEY_EVENT_EXCLUDE),
+                # Native skill objects can outnumber casts and are visualization evidence.
+                "key_events_count": sum(1 for x in pe if x["type"] not in KEY_EVENT_EXCLUDE
+                                        and "entity_type" not in x["meta"]),
             }
         )
 

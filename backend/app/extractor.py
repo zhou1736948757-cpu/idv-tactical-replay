@@ -420,7 +420,7 @@ class MatchContext:
 # ---------------------------------------------------------------------------
 
 
-def _load_match_files(replay_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any], List[Any], List[Path]]:
+def _load_match_files(replay_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any], List[Path]]:
     replay_dir = Path(replay_dir)
     if not is_replay_dir(replay_dir):
         raise ReplayExtractionError(f"Not a replay folder (needs game_info/total_info/snapshots): {replay_dir.name}")
@@ -431,8 +431,7 @@ def _load_match_files(replay_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any],
     snap_paths = sorted(
         [p for p in replay_dir.iterdir() if p.is_file() and SNAP_RE.match(p.name)], key=snapshot_sort_key
     )
-    snaps = [decode_pickle_file(p) for p in snap_paths]
-    return gi, ti, snaps, snap_paths
+    return gi, ti, snap_paths
 
 
 def extract_match(replay_dir: Path, source: str = "preloaded") -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -444,18 +443,23 @@ def extract_match(replay_dir: Path, source: str = "preloaded") -> Tuple[Dict[str
 
 
 def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchContext, Dict[str, Any]]:  # noqa: C901
-    gi, ti, snaps, _snap_paths = _load_match_files(Path(replay_dir))
+    gi, ti, snap_paths = _load_match_files(Path(replay_dir))
 
     # ---------------- initial snapshot ----------------
     init_ss: Dict[str, Any] = {}
-    for s in snaps:
+    all_events: List[Tuple[float, Dict[str, Any]]] = []
+    for path in snap_paths:
+        s = decode_pickle_file(path)
         chunks = s.get("data", []) if isinstance(s, dict) else []
         for ch in chunks:
-            if isinstance(ch, dict) and isinstance(ch.get("snap_shot"), dict):
+            if not isinstance(ch, dict):
+                continue
+            if not init_ss and isinstance(ch.get("snap_shot"), dict):
                 init_ss = ch["snap_shot"]
-                break
-        if init_ss:
-            break
+            for item in ch.get("battle_event") or []:
+                if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[1], dict) and _finite(item[0]):
+                    all_events.append((float(item[0]), item[1]))
+        del s, chunks
     ed = init_ss.get("event_data") or {}
     if not ed:
         raise ReplayExtractionError("No initial snap_shot.event_data found in snapshots")
@@ -494,14 +498,6 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
     first_happen = ti.get("first_happen_time")
     start_time = bi.get("start_time") or ed.get("start_game_time")
 
-    all_events: List[Tuple[float, Dict[str, Any]]] = []
-    for s in snaps:
-        for ch in (s.get("data", []) if isinstance(s, dict) else []):
-            if not isinstance(ch, dict):
-                continue
-            for item in ch.get("battle_event") or []:
-                if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[1], dict) and _finite(item[0]):
-                    all_events.append((float(item[0]), item[1]))
     if not all_events:
         raise ReplayExtractionError("Replay contains no battle events")
     min_ts = min(t for t, _ in all_events)
@@ -753,7 +749,7 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
         meta: Optional[Dict[str, Any]] = None,
         label: Optional[str] = None,
         pos: Optional[Tuple[float, float, float]] = None,
-    ) -> None:
+    ) -> Dict[str, Any]:
         p = pos if pos is not None else pos_for(actor, obj, target)
         if etype in ("pallet_drop", "pallet_break", "vault_window", "vault_pallet", "window_block", "cipher_complete",
                      "cipher_progress", "door_powered", "door_opened", "chair_progress") and obj in static_pos:
@@ -774,6 +770,7 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
                 "meta": {k: _prim(v) for k, v in (meta or {}).items()},
             }
         )
+        return events[-1]
 
     def nm(u: Optional[int]) -> str:
         if u is None:
@@ -796,6 +793,7 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
     flywheel_uses: Dict[int, int] = collections.Counter()
     flywheel_last: Dict[int, float] = {}
     times_chaired: Dict[int, int] = collections.Counter()
+    skill_entities: Dict[int, Dict[str, Any]] = {}
     normal_hits = 0
     attack_opt_counts: Dict[Any, int] = collections.Counter()
     # chairs
@@ -900,8 +898,18 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
                       f"{nm(hu)} {'开始追击' if flag else '结束追击'} {nm(su)}")
         elif et == 54 and payload.get("opt") == 8:
             u = to_int_uid(payload.get("uid"))
-            add_event(ts, "skill_cast", u, None, None, {"skill_id": payload.get("skill_id"), "source": "et54"},
-                      f"{nm(u)} 释放技能 {payload.get('skill_id')}")
+            args = payload.get("args")
+            pos = vec3(args.get("sync_pos")) if isinstance(args, dict) else None
+            pos_source = "sync_pos" if pos is not None else "trajectory"
+            if pos is None and isinstance(args, dict):
+                client_pos = vec3(args.get("suspect_client_pos"))
+                actor_pos = last_pos.get(u)
+                # Treat the client cast position as a hint only when it agrees with the actor track.
+                if client_pos is not None and actor_pos is not None and math.dist(client_pos, actor_pos) <= 80:
+                    pos, pos_source = client_pos, "suspect_client_pos"
+            add_event(ts, "skill_cast", u, None, None, {"skill_id": payload.get("skill_id"), "source": "et54",
+                                                         "position_source": pos_source},
+                      f"{nm(u)} 释放技能 {payload.get('skill_id')}", pos=pos)
         elif et == 2023:
             u = to_int_uid(payload.get("uid"))
             add_event(ts, "skill_cast", u, None, None, {"skill_id": payload.get("skill_id"), "source": "et2023",
@@ -945,7 +953,27 @@ def build_replay(replay_dir: Path, source: str = "preloaded") -> Tuple[MatchCont
                 owner = to_int_uid(rd.get("eid"))
             a0 = args[0] if args and isinstance(args[0], dict) else None
 
-            if fn in ("handle_joystick_move_self_event", "handle_joystick_move_all_event") and a0 is not None:
+            if fn == "on_server_create_instance" and a0 is not None and hunter_uid is not None:
+                caster = to_int_uid(a0.get("owner_uid"))
+                eid = to_int_uid(a0.get("entity_id"))
+                kind = to_int_uid(a0.get("unit_type")) or to_int_uid(a0.get("instance_type"))
+                pos = vec3(a0.get("pos"))
+                if (caster == hunter_uid and eid is not None and kind is not None and pos is not None
+                        and ("life_time" in a0 or "skill_id" in a0)):
+                    life = a0.get("life_time")
+                    end = min(duration, rel(ts) + float(life)) if _finite(life) and life > 0 else None
+                    skill_entities[eid] = add_event(
+                        ts, "skill_cast", caster, None, eid,
+                        {"entity_type": kind, "skill_id": to_int_uid(a0.get("skill_id")), "end_t": end,
+                         "model_path": a0.get("model_path"), "source": fn},
+                        f"监管技能实体 #{kind}", pos=pos,
+                    )
+            elif fn == "on_server_destroy_instance" and args:
+                entity = skill_entities.pop(to_int_uid(args[0]), None)
+                if entity is not None:
+                    prior_end = entity["meta"]["end_t"]
+                    entity["meta"]["end_t"] = r(min(prior_end, rel(ts)) if prior_end is not None else rel(ts), 3)
+            elif fn in ("handle_joystick_move_self_event", "handle_joystick_move_all_event") and a0 is not None:
                 u = to_int_uid(a0.get("uid")) or owner
                 if u in player_uids:
                     p = vec3(a0.get("pos"))

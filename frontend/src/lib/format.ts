@@ -3,6 +3,7 @@
  */
 import type { FloorId, MatchSummary, ReplayPlayer, ReplayTimelineEvent } from '@idv/replay-renderer';
 import { withBaseUrl } from './assetUrl';
+import { replayCharacter } from '@/tactical/replay-characters';
 
 // ------------------------------------------------------------------ assets
 
@@ -41,9 +42,9 @@ export function hunterPortraitUrl(name: string | null | undefined): string {
 
 // ------------------------------------------------------------------ labels
 
-/** Character names for pids are not verified — display raw pid honestly. */
-export function pidLabel(pid: number | null | undefined): string {
-  return pid === null || pid === undefined ? 'PID #?' : `PID #${pid}`;
+/** Without a camp or a verified entry the native identifier remains visible. */
+export function pidLabel(pid: number | null | undefined, camp?: 1 | 2): string {
+  return (camp && replayCharacter(pid, camp)?.nameZh) || (pid == null ? 'PID #?' : `PID #${pid}`);
 }
 
 /**
@@ -218,6 +219,7 @@ export const EVENT_TYPE_ZH: Readonly<Record<string, string>> = Object.freeze({
 
 export function eventTypeLabel(e: ReplayTimelineEvent): string {
   if (e.type === 'tag_add') return e.meta?.is_flywheel ? '飞轮 Flywheel' : '标签';
+  if (e.type === 'skill_cast' && typeof e.meta?.entity_type === 'number') return '技能实体';
   return EVENT_TYPE_ZH[e.type] ?? e.type;
 }
 

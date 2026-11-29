@@ -41,6 +41,8 @@ export interface Path3DOptions {
   speedMps?: number;
   allowVault?: boolean;
   vaultPenaltySeconds?: number;
+  startFloor?: FloorId;
+  endFloor?: FloorId;
 }
 
 export interface Path3DResult {
@@ -360,8 +362,8 @@ export function findPath3D(
   const vaultPenaltySeconds = Math.max(0, opts.vaultPenaltySeconds ?? 1.0);
   const vaultPenaltyDistM = vaultPenaltySeconds * speedMps;
 
-  const startSnap = navMesh.findNearestWalkable(start.x, start.z, start.y, 180);
-  const endSnap = navMesh.findNearestWalkable(end.x, end.z, end.y, 180);
+  const startSnap = navMesh.findNearestWalkable(start.x, start.z, start.y, 180, opts.startFloor);
+  const endSnap = navMesh.findNearestWalkable(end.x, end.z, end.y, 180, opts.endFloor);
   if (!startSnap || !endSnap) {
     return {
       reachable: false,
@@ -586,6 +588,8 @@ function runDijkstra3D(
   sourceTris: readonly number[],
   allowVault: boolean,
   maxDistM: number,
+  initialDistances?: readonly number[],
+  vaultPenaltyM = 0,
 ): { distM: Float64Array; prev: Int32Array; sourceOf: Int32Array } {
   const n = graph.triCount;
   const distM = new Float64Array(n);
@@ -600,9 +604,11 @@ function runDijkstra3D(
   for (let i = 0; i < sourceTris.length; i++) {
     const st = sourceTris[i]!;
     if (st < 0 || st >= n) continue;
-    distM[st] = 0;
+    const initial = initialDistances?.[i] ?? 0;
+    if (initial >= distM[st]!) continue;
+    distM[st] = initial;
     sourceOf[st] = i;
-    heap.push(st, 0);
+    heap.push(st, initial);
   }
 
   while (heap.size > 0) {
@@ -619,7 +625,7 @@ function runDijkstra3D(
       if (!allowVault && graph.edgeKind[e] === 1) continue;
       const v = graph.edgeTarget[e]!;
       if (closed[v]) continue;
-      const nd = du + graph.edgeDistM[e]!;
+      const nd = du + graph.edgeDistM[e]! + (graph.edgeKind[e] === 1 ? vaultPenaltyM : 0);
       if (nd < distM[v]! && nd <= maxDistM) {
         distM[v] = nd;
         prev[v] = u;
@@ -630,6 +636,47 @@ function runDijkstra3D(
   }
 
   return { distM, prev, sourceOf };
+}
+
+/** Maximize the minimum walking distance to a chair among reachable nav-mesh candidates. */
+export function findTideLanding3D(
+  mesh: NavMesh3D,
+  start: Vec3Point,
+  chairPoints: ReadonlyArray<{ pos: Vec3Point; floor: FloorId }>,
+  seconds: number,
+  opts: Path3DOptions,
+) {
+  const origin = mesh.findNearestWalkable(start.x, start.z, start.y, 180, opts.startFloor);
+  if (!origin || !chairPoints.length) return null;
+  const chairs = chairPoints.map(({ pos, floor }) => mesh.findNearestWalkable(pos.x, pos.z, pos.y, 180, floor));
+  if (chairs.some(chair => !chair)) return null;
+  const graph = buildNavGraph3D(mesh);
+  const centroid = (tri: number): Vec3Point => ({ x: graph.cx[tri]!, y: graph.cy[tri]!, z: graph.cz[tri]! });
+  const offset = (point: Vec3Point, tri: number) => {
+    const center = centroid(tri);
+    return Math.hypot(point.x - center.x, point.y - center.y, point.z - center.z) / UNITS_PER_METER;
+  };
+  const speed = opts.speedMps ?? 3.8;
+  const fromOrigin = runDijkstra3D(graph, [origin.triIndex], opts.allowVault !== false, seconds * speed,
+    [offset(origin, origin.triIndex)], (opts.vaultPenaltySeconds ?? 1) * speed);
+  const fromChairs = runDijkstra3D(graph, chairs.map(c => c!.triIndex), false, Infinity,
+    chairs.map(c => offset(c!, c!.triIndex)));
+  const candidates: Array<{ tri: number; clearanceM: number }> = [];
+  for (let tri = 0; tri < graph.triCount; tri++) {
+    const clearanceM = fromChairs.distM[tri]!;
+    if (Number.isFinite(fromOrigin.distM[tri]) && Number.isFinite(clearanceM)) {
+      candidates.push({ tri, clearanceM });
+    }
+  }
+  candidates.sort((a, b) => b.clearanceM - a.clearanceM);
+  for (const candidate of candidates) {
+    const point = centroid(candidate.tri);
+    const path = findPath3D(mesh, start, point, { ...opts, endFloor: graph.triFloor[candidate.tri] });
+    if (path.reachable && path.totalTimeS <= seconds) {
+      return { path, clearanceM: candidate.clearanceM, chairIndex: fromChairs.sourceOf[candidate.tri]! };
+    }
+  }
+  return null;
 }
 
 function reconstructPathFromPrev(

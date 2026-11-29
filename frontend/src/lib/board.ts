@@ -269,12 +269,13 @@ export function buildBoardGeoContext(
   payload: Replay2DPayload | null,
   mapId: PilMapId,
   yPlane = 0,
+  atlasCoordinates = false,
 ): BoardGeoContext {
   const mapData = MAPS_DATA[mapId]!;
   const isStandalone = !payload || payload.match.match_id.startsWith('pil-map-');
   let refRect: WorldRect;
   if (payload) {
-    if (isStandalone) {
+    if (isStandalone || atlasCoordinates) {
       refRect = {
         min_x: payload.world.bounds.min_x,
         max_x: payload.world.bounds.max_x,

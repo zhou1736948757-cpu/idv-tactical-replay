@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "按监管 PID 分组的原生 skill_id 和实体类型。displaySeconds 为界面提示时间。实体存续优先读取录像。",
+  "default": { "color": "#e1a8ff", "displaySeconds": 2.2 },
+  "casts": {
+    "19:1414": { "label": "链爪命中", "color": "#ffbd87", "displaySeconds": 2.2 },
+    "19:1424": { "label": "链爪命中", "color": "#ffbd87", "displaySeconds": 2.2 },
+    "19:1458": { "label": "陷阱", "color": "#ffbd87", "displaySeconds": 2.2 },
+    "84:2510": { "label": "安息松相关", "color": "#91e4ac", "displaySeconds": 2.2 }
+  },
+  "entities": {
+    "147:1129": { "label": "击球点", "color": "#81e2ff", "displaySeconds": 2.2 },
+    "147:1130": { "label": "主球", "color": "#ff8e8c", "displaySeconds": 2.2 }
+  }
+}

@@ -153,7 +153,10 @@ Set `IDV_E2E_SCREENSHOT_DIR=<dir>` to keep the PNG screenshots captured by the b
 ## Verified data boundaries
 
 - **Server-synced telemetry, not keystrokes.** Replays contain server RPC and sync streams: 10 Hz positions (`[t,x,y,z,dx,dz,speed,cam_yaw,fear_state]`), `et=304` camera yaw, attacks, chairs, ciphers, pallets, windows, and gates. They do **not** record physical keyboard, mouse, or touch input, and the app never claims to reconstruct it.
-- **Raw IDs.** Characters are shown as raw `PID #<id>` in replay mode. Unverified `pid → 角色名` names are never guessed. Survivor talent names (`REF_SURVIVOR_GENIUS_NAMES`) apply only to survivors (`camp == 2`). Hunter talents stay `监管天赋 #<id>`.
+- **Replay characters.** [The camp-specific PID registry](shared/game-data/character-pids.json) records the native evidence for each confirmed name and links it to local portraits or roster data. Unverified characters display `PID #<id>`. Survivor talent names apply to survivors, and hunter talents display `监管天赋 #<id>`.
+- **Replay map registration.** 02 fits native cipher positions to the tactical atlas automatically. The same fit connects 2D replay annotations, 3D and the opening analysis used in 04/05. Replays with insufficient compatible anchors retain the raw view and report navigation measurements as unavailable.
+- **Hunter skills.** Both canvases use [the skill display registry](shared/game-data/hunter-skills.json). Unknown skills retain their IDs. A cast ring is a brief visual cue. When a native skill entity has a recorded end time, its marker stays visible through that interval.
+- **Replay measurements.** In 02, open the status folio and find **实况一键测算**. Run Tide landing, rescue ETA, cipher interception or chair ranking from the current playback time. The resulting path or point stays on the board until cleared or replaced. A result uses the shipped navigation mesh and the editable [measurement model](shared/game-data/replay-measurements.json). Tide maximizes the estimated nearest-chair travel distance over reachable navigation candidates. Rescue mobility is an optional time-saving scenario. Cipher progress assumes the observed workers keep decoding. Chair scores expose each weighted factor.
 - **Elevation bands:**
 
   | Band | `y` range | Plane height |

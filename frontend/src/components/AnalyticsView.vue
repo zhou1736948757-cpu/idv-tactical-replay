@@ -458,7 +458,7 @@ onMounted(() => {
         <div class="card phase-plate ledger-card kpi-strip" data-test="hunter-kpis">
           <div class="ledger-head">
             <h2 class="ribbon-h">监管节奏 <small>Hunter Tempo</small></h2>
-            <span class="k ledger-sub">{{ a.hunter_metrics.player_name }} · {{ pidLabel(a.hunter_metrics.pid) }}</span>
+            <span class="k ledger-sub">{{ a.hunter_metrics.player_name }} · {{ pidLabel(a.hunter_metrics.pid, 1) }}</span>
           </div>
           <div class="kpis">
             <div v-for="k in hunterKpis" :key="k.label" class="kpi hot">
@@ -525,7 +525,7 @@ onMounted(() => {
             </thead>
             <tbody>
               <tr v-for="s in survivorRows" :key="s.uid" :data-uid="s.uid">
-                <td><b :style="{ color: s.color }">{{ s.player_name }}</b> <span class="dimtxt">{{ pidLabel(s.pid) }}{{ s.is_bot ? ' · 人机' : '' }}</span></td>
+                <td><b :style="{ color: s.color }">{{ s.player_name }}</b> <span class="dimtxt">{{ pidLabel(s.pid, 2) }}{{ s.is_bot ? ' · 人机' : '' }}</span></td>
                 <td>{{ s.res_label || '—' }}</td>
                 <td>
                   <span class="pbar"><i :style="{ width: `${Math.max(0, Math.min(100, s.cipher_contrib_pct ?? 0))}%` }"></i></span>
@@ -584,7 +584,7 @@ onMounted(() => {
               <td class="num">{{ r.m.save_time_utc8 }}</td>
               <td><b>{{ r.m.map_name }}</b></td>
               <td>{{ modeShort(r.m) }}</td>
-              <td>{{ pidLabel(r.m.hunter.pid) }} · {{ r.m.hunter.player_name }}</td>
+              <td>{{ pidLabel(r.m.hunter.pid, 1) }} · {{ r.m.hunter.player_name }}</td>
               <td class="num">{{ formatClock(r.m.duration_s) }}</td>
               <td class="num">{{ r.loaded ? formatClock(r.firstChair) : '…' }}</td>
               <td class="num">{{ r.loaded ? r.ciphers : '…' }}</td>
